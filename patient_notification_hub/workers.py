@@ -273,17 +273,16 @@ def process_retryable_notifications(settings=None) -> int:
 		or not cint(settings.enable_failed_retry)
 	):
 		return 0
-	rows = frappe.get_all(
-		NOTIFICATION_DOCTYPE,
-		filters={
-			"status": "Failed",
-			"next_retry_on": ["<=", now_datetime()],
-			"attempt_count": ["<", max(cint(settings.maximum_attempts), 1)],
-		},
-		fields=["name"],
-		order_by="next_retry_on asc",
-		limit_start=0,
-		limit_page_length=max(cint(settings.worker_batch_size), 1),
+	# mark_delivery_failed leaves non-retryable failures unscheduled. Do not
+	# turn NULL into a due date via the list API's COALESCE fallback.
+	rows = frappe.db.sql(
+		"""SELECT name FROM `tabPatient Notification`
+		WHERE status = 'Failed'
+		  AND next_retry_on IS NOT NULL AND next_retry_on <= %s
+		  AND attempt_count < %s
+		ORDER BY next_retry_on ASC LIMIT %s""",
+		(now_datetime(), max(cint(settings.maximum_attempts), 1), max(cint(settings.worker_batch_size), 1)),
+		as_dict=True,
 	)
 	names = [row.name for row in rows]
 	for name in names:
